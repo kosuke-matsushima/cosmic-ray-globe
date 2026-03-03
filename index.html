@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cosmic Ray Globe — NMDB Live Visualization</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #000;
+      color: #fff;
+      font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+      overflow: hidden;
+      cursor: grab;
+    }
+    body:active { cursor: grabbing; }
+    canvas { display: block; }
+
+    #overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    #header {
+      position: fixed;
+      top: 20px; left: 24px;
+      z-index: 20;
+      pointer-events: none;
+    }
+    #header h1 {
+      font-size: 14px;
+      font-weight: 400;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      color: rgba(120, 200, 255, 0.8);
+      margin-bottom: 4px;
+    }
+    #header .subtitle {
+      font-size: 10px;
+      color: rgba(120, 200, 255, 0.4);
+      letter-spacing: 2px;
+    }
+
+    #status {
+      position: fixed;
+      top: 20px; right: 24px;
+      z-index: 20;
+      font-size: 10px;
+      color: rgba(120, 200, 255, 0.5);
+      text-align: right;
+      pointer-events: none;
+    }
+    #status .live { color: #0f0; }
+    #status .demo { color: #ff0; }
+    #status .error { color: #f44; }
+
+    #info-panel {
+      position: fixed;
+      bottom: 20px; left: 24px;
+      z-index: 20;
+      pointer-events: none;
+      max-width: 320px;
+    }
+    #info-panel .info-section {
+      margin-bottom: 10px;
+    }
+    #info-panel .legend-row {
+      display: flex;
+      align-items: center;
+      margin: 5px 0;
+      font-size: 10px;
+      color: rgba(255, 255, 255, 0.55);
+    }
+    #info-panel .legend-icon {
+      width: 18px; height: 18px;
+      margin-right: 10px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #info-panel .legend-icon .dot {
+      width: 4px; height: 4px;
+      border-radius: 50%;
+      box-shadow: 0 0 4px currentColor;
+    }
+    #info-panel .legend-icon .particle {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      filter: blur(1px);
+    }
+    #info-panel .legend-icon .line {
+      width: 14px; height: 1px;
+    }
+    #info-panel .legend-label { font-size: 9.5px; line-height: 1.4; }
+    #info-panel .source {
+      font-size: 8px;
+      color: rgba(120, 200, 255, 0.25);
+      letter-spacing: 0.5px;
+      border-top: 1px solid rgba(120, 200, 255, 0.08);
+      padding-top: 8px;
+      margin-top: 6px;
+      line-height: 1.5;
+    }
+
+    #station-panel {
+      position: fixed;
+      bottom: 20px; right: 24px;
+      z-index: 20;
+      font-size: 9px;
+      pointer-events: none;
+      max-width: 260px;
+      text-align: right;
+    }
+    #station-panel .station-row {
+      display: inline-flex;
+      align-items: center;
+      margin: 1px 0 1px 8px;
+      opacity: 0.5;
+      transition: opacity 0.3s;
+    }
+    #station-panel .station-row.active { opacity: 0.7; }
+    #station-panel .station-dot {
+      width: 4px; height: 4px;
+      border-radius: 50%;
+      background: #4df;
+      margin-right: 5px;
+      box-shadow: 0 0 3px #4df;
+    }
+    #station-panel .station-dot.gle {
+      background: #f44;
+      box-shadow: 0 0 6px #f44;
+      animation: glePulse 0.3s infinite alternate;
+    }
+    #station-panel .station-code {
+      color: rgba(120, 200, 255, 0.6);
+      margin-right: 4px;
+      font-weight: 600;
+    }
+    #station-panel .station-count {
+      color: rgba(255, 255, 255, 0.35);
+    }
+    #station-panel .station-count.gle {
+      color: #f66;
+      font-weight: 600;
+    }
+
+    #gle-banner {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 30;
+      font-size: 18px;
+      letter-spacing: 8px;
+      text-transform: uppercase;
+      color: #f44;
+      text-shadow: 0 0 20px #f44, 0 0 40px #f00;
+      opacity: 0;
+      transition: opacity 0.15s;
+      pointer-events: none;
+    }
+    #gle-banner.visible { opacity: 1; }
+
+    #noise-canvas {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      z-index: 25;
+      pointer-events: none;
+      opacity: 0;
+      mix-blend-mode: screen;
+    }
+
+    #tooltip {
+      position: fixed;
+      z-index: 30;
+      background: rgba(0, 10, 30, 0.9);
+      border: 1px solid rgba(120, 200, 255, 0.3);
+      padding: 8px 12px;
+      font-size: 11px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s;
+      backdrop-filter: blur(4px);
+    }
+    #tooltip.visible { opacity: 1; }
+    #tooltip .tt-name { color: #4df; font-weight: 600; margin-bottom: 2px; }
+    #tooltip .tt-code { color: rgba(255,255,255,0.4); font-size: 9px; }
+    #tooltip .tt-count { color: #fff; margin-top: 4px; }
+    #tooltip .tt-change { font-size: 9px; margin-top: 2px; }
+    #tooltip .tt-change.up { color: #f44; }
+    #tooltip .tt-change.down { color: #4f4; }
+    #tooltip .tt-change.normal { color: rgba(255,255,255,0.3); }
+
+    @keyframes glePulse {
+      from { box-shadow: 0 0 4px #f44; }
+      to { box-shadow: 0 0 16px #f44, 0 0 30px rgba(255,0,0,0.3); }
+    }
+  </style>
+</head>
+<body>
+  <div id="header">
+    <h1>Cosmic Ray Monitor</h1>
+    <div class="subtitle">NMDB Neutron Monitor Network — Live</div>
+  </div>
+
+  <div id="status">
+    <div id="data-status">Initializing...</div>
+    <div id="last-update"></div>
+  </div>
+
+  <div id="info-panel">
+    <div class="info-section">
+      <div class="legend-row">
+        <div class="legend-icon">
+          <div class="particle" style="background:rgba(220,240,255,0.9); box-shadow: 0 0 6px rgba(200,230,255,0.8);"></div>
+        </div>
+        <div class="legend-label">Galactic Cosmic Rays — count rate per station</div>
+      </div>
+      <div class="legend-row">
+        <div class="legend-icon">
+          <div class="dot" style="color:#4df; background:#4df;"></div>
+        </div>
+        <div class="legend-label">Neutron monitor station</div>
+      </div>
+      <div class="legend-row">
+        <div class="legend-icon">
+          <div class="particle" style="background:#f64; box-shadow: 0 0 6px rgba(255,80,50,0.8);"></div>
+        </div>
+        <div class="legend-label">GLE — sudden flux increase (&gt;10% above baseline)</div>
+      </div>
+    </div>
+    <div class="source">
+      Data: NMDB Neutron Monitor Database (nmdb.eu)<br>
+      Resolution: 1 min / pressure-corrected counts<br>
+      12 stations worldwide
+    </div>
+  </div>
+
+  <div id="station-panel"></div>
+  <div id="gle-banner">GLE DETECTED</div>
+  <canvas id="noise-canvas"></canvas>
+  <div id="tooltip"></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
