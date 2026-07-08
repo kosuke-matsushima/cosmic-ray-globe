@@ -132,6 +132,8 @@ function initScene() {
 
   window.addEventListener('resize', onResize);
   window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('touchstart', onTouch, { passive: true });
+  window.addEventListener('touchmove', onTouch, { passive: true });
 }
 
 // ─── Earth Texture Generation ───────────────────────────────────
@@ -322,7 +324,7 @@ function createEarth() {
       varying vec3 vNormal;
       void main() {
         float intensity = pow(0.62 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 3.5);
-        gl_FragColor = vec4(0.12, 0.35, 0.85, 1.0) * intensity * 0.7;
+        gl_FragColor = vec4(0.15, 0.40, 0.72, 1.0) * intensity * 0.7;
       }
     `,
     blending: THREE.AdditiveBlending,
@@ -452,7 +454,7 @@ function createStationMarkers() {
 
     // Tiny core dot
     const dotGeo = new THREE.SphereGeometry(0.018, 6, 6);
-    const dotMat = new THREE.MeshBasicMaterial({ color: 0x44ddff });
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0x3f9fd6 });
     const dot = new THREE.Mesh(dotGeo, dotMat);
     dot.position.copy(pos);
     dot.userData = { stationCode: station.code, baseScale: 1.0 };
@@ -462,7 +464,7 @@ function createStationMarkers() {
     // Small glow sprite
     const spriteMat = new THREE.SpriteMaterial({
       map: glowTexture,
-      color: 0x44ddff,
+      color: 0x3f9fd6,
       blending: THREE.AdditiveBlending,
       transparent: true,
       opacity: 0.3,
@@ -871,7 +873,7 @@ function updateGLE(dt) {
       const flicker = Math.sin(data.gleFlicker) * 0.5 + 0.5;
       mesh.material.color.setHSL(flicker * 0.08, 1, 0.5 + flicker * 0.3);
     } else {
-      mesh.material.color.setHex(0x44ddff);
+      mesh.material.color.setHex(0x3f9fd6);
     }
   });
 
@@ -886,14 +888,15 @@ function updateGLE(dt) {
       const base = sprite.userData.baseScale;
       sprite.scale.setScalar(base + flicker * 0.3);
     } else {
-      sprite.material.color.setHex(0x44ddff);
+      sprite.material.color.setHex(0x3f9fd6);
       // Normal opacity/scale handled by updateStationPulses
     }
   });
 
-  // GLE banner
+  // GLE banner — flag simulated events so they are never mistaken for a real detection
   const banner = document.getElementById('gle-banner');
   banner.classList.toggle('visible', gleActive);
+  banner.classList.toggle('demo', demoMode);
 
   // Bloom intensity
   bloomPass.strength = 1.0 + gleIntensity * 1.5;
@@ -953,6 +956,13 @@ function renderNoise(intensity) {
 }
 
 // ─── NMDB Data Fetching ─────────────────────────────────────────
+const NMDB_FETCH_TIMEOUT_MS = 12000;
+
+function setStatusBadge(isLive) {
+  const badge = document.getElementById('sim-badge');
+  badge.classList.toggle('visible', !isLive);
+}
+
 async function fetchNMDBData() {
   const statusEl = document.getElementById('data-status');
   const updateEl = document.getElementById('last-update');
@@ -974,27 +984,36 @@ async function fetchNMDBData() {
     + `&end_min=${pad(now.getUTCMinutes())}`
     + `&yunits=0`;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), NMDB_FETCH_TIMEOUT_MS);
+
   try {
-    statusEl.innerHTML = 'Fetching NMDB data...';
-    const resp = await fetch(url);
+    statusEl.innerHTML = 'Fetching NMDB data... / データ取得中...';
+    const resp = await fetch(url, { signal: controller.signal });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const text = await resp.text();
-    parseNMDBResponse(text);
+    const parsed = parseNMDBResponse(text);
+    if (!parsed) throw new Error('NMDB response contained no usable station data');
     statusEl.innerHTML = '<span class="live">● LIVE</span> NMDB Data';
     updateEl.textContent = `Updated: ${now.toLocaleTimeString()}`;
+    setStatusBadge(true);
     return true;
   } catch (err) {
-    console.warn('NMDB fetch failed, using demo data:', err.message);
-    statusEl.innerHTML = '<span class="demo">● DEMO</span> Simulated Data';
-    updateEl.textContent = 'Live data unavailable';
+    console.warn('NMDB fetch failed, falling back to simulation:', err.message);
+    statusEl.innerHTML = '<span class="demo">● SIMULATION</span> 疑似データ';
+    updateEl.textContent = 'Live data unavailable / 実データ取得不可';
+    setStatusBadge(false);
     initDemoData();
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 function parseNMDBResponse(text) {
   const lines = text.trim().split('\n');
   let headers = null;
+  let valuesParsed = 0;
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -1017,6 +1036,7 @@ function parseNMDBResponse(text) {
         const data = stationData.get(code);
         data.history.push(value);
         data.current = value;
+        valuesParsed++;
         // Keep last 120 entries
         if (data.history.length > 120) data.history.shift();
       }
@@ -1032,6 +1052,8 @@ function parseNMDBResponse(text) {
       data.baseline = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     }
   });
+
+  return valuesParsed > 0;
 }
 
 function initDemoData() {
@@ -1163,6 +1185,15 @@ function onMouseMove(e) {
   mouse.screenY = e.clientY;
 }
 
+function onTouch(e) {
+  if (!e.touches || e.touches.length === 0) return;
+  const t = e.touches[0];
+  mouse.x = (t.clientX / window.innerWidth) * 2 - 1;
+  mouse.y = -(t.clientY / window.innerHeight) * 2 + 1;
+  mouse.screenX = t.clientX;
+  mouse.screenY = t.clientY;
+}
+
 // ─── Animation Loop ─────────────────────────────────────────────
 let frameCount = 0;
 let demoMode = false;
@@ -1220,9 +1251,13 @@ async function init() {
   const isLive = await fetchNMDBData();
   demoMode = !isLive;
 
-  // Refresh data every 2 minutes if live
+  // Refresh data every 2 minutes if live. Keep `demoMode` in sync with each
+  // refresh's real outcome so a later connectivity loss correctly re-enables
+  // the simulation banner/effects instead of silently freezing on a stale LIVE state.
   if (isLive) {
-    setInterval(fetchNMDBData, 120_000);
+    setInterval(async () => {
+      demoMode = !(await fetchNMDBData());
+    }, 120_000);
   }
 
   animate();
